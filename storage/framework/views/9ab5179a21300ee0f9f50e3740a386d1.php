@@ -1,0 +1,2 @@
+<?php echo csrf_field(); ?> <input type="hidden" name="type" value="<?php echo e($type); ?>"><input type="hidden" name="periode" value="<?php echo e($periode); ?>">
+<?php /**PATH /var/www/resources/views/declarations/_hidden.blade.php ENDPATH**/ ?>
