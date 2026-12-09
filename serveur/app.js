@@ -254,7 +254,7 @@ async function connecter(req, res, session) {
     const email = String(donnees.get('email') || '').trim().toLowerCase();
     const password = String(donnees.get('password') || '');
     const trouve = await lire(null, (client) => client.query(
-        'SELECT id, name, password, role, status, cabinet_id, modules, motif_blocage FROM users WHERE lower(email) = $1',
+        'SELECT id, name, password, role, status, cabinet_id FROM users WHERE lower(email) = $1',
         [email],
     )).then((r) => r.rows[0]);
     if (!trouve || !motDePasseCorrect(password, trouve.password) || !trouve.cabinet_id) {

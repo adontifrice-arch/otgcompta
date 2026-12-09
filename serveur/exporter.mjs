@@ -4,6 +4,9 @@ import { lire, fermer } from './base.js';
 const cabinet = 1;
 const copie = {};
 
+copie.cabinets = (await lire(null, (client) => client.query(
+    'SELECT id, nom, code_invitation FROM cabinets ORDER BY id',
+))).rows;
 copie.users = (await lire(null, (client) => client.query(
     'SELECT id, name, email, password, role, status, cabinet_id, modules, motif_blocage FROM users ORDER BY id',
 ))).rows;

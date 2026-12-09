@@ -30,7 +30,6 @@ export function estMysql() {
 
 export function configurationBase() {
     chargerEnv();
-    if (process.env.DATABASE_URL) return { connectionString: process.env.DATABASE_URL };
     if (estMysql()) {
         return {
             host: process.env.DB_HOST,
@@ -40,6 +39,7 @@ export function configurationBase() {
             password: process.env.DB_PASSWORD,
         };
     }
+    if (process.env.DATABASE_URL) return { connectionString: process.env.DATABASE_URL };
     return {
         host: process.env.DB_HOST || '127.0.0.1',
         port: Number(process.env.DB_PORT || 5432),

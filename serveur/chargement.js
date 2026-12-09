@@ -2,7 +2,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { ecrireMysql } from './base.js';
 
 const TABLES = {
-    users: ['id', 'name', 'email', 'password', 'role', 'status', 'cabinet_id', 'modules', 'motif_blocage'],
+    cabinets: ['id', 'nom', 'code_invitation'],
+    users: ['id', 'cabinet_id', 'name', 'email', 'role', 'status', 'password'],
     clients: ['id', 'nom', 'forme', 'type_personne', 'matricule_fiscal', 'mission', 'gerant_nom', 'denomination_commerciale', 'cabinet_id'],
     echeances: ['id', 'intitule', 'date_echeance', 'accomplie_le', 'client_id', 'cabinet_id'],
     ecritures: ['id', 'journal', 'deleted_at', 'client_id', 'cabinet_id'],
@@ -38,6 +39,15 @@ function valeur(table, colonne, ligne) {
 }
 
 export async function recevoirChargement(req, res) {
+    try {
+        await deposer(req, res);
+    } catch (erreur) {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ erreur: erreur.message }));
+    }
+}
+
+async function deposer(req, res) {
     if (!jetonValide(req.headers['x-jeton'])) {
         res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
         res.end('Introuvable.');
@@ -45,9 +55,11 @@ export async function recevoirChargement(req, res) {
     }
     const donnees = await corpsJson(req);
     const bilan = await ecrireMysql(async (client) => {
+        await client.query('SET FOREIGN_KEY_CHECKS = 0');
         await creerTables(client);
         const deja = await client.query('SELECT id FROM copie_chargee WHERE id = $1', [1]);
         if (deja.rows.length) return { deja: true };
+        for (const table of Object.keys(TABLES)) await client.query(`DELETE FROM ${table}`);
         for (const [table, colonnes] of Object.entries(TABLES)) {
             const lignes = Array.isArray(donnees[table]) ? donnees[table] : [];
             for (const ligne of lignes) {
