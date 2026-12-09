@@ -6,9 +6,9 @@ const TABLES = {
     users: ['id', 'cabinet_id', 'name', 'email', 'role', 'status', 'password'],
     clients: ['id', 'nom', 'forme', 'type_personne', 'matricule_fiscal', 'mission', 'gerant_nom', 'denomination_commerciale', 'cabinet_id'],
     echeances: ['id', 'intitule', 'date_echeance', 'accomplie_le', 'client_id', 'cabinet_id'],
-    ecritures: ['id', 'journal', 'deleted_at', 'client_id', 'cabinet_id'],
-    ecriture_lignes: ['id', 'ecriture_id', 'debit', 'credit', 'cabinet_id'],
-    documents: ['id', 'nom', 'categorie', 'taille', 'date', 'cabinet_id'],
+    ecritures: ['id', 'journal', 'date', 'libelle', 'deleted_at', 'client_id', 'cabinet_id'],
+    ecriture_lignes: ['id', 'ecriture_id', 'compte', 'debit', 'credit', 'cabinet_id'],
+    documents: ['id', 'nom', 'categorie', 'chemin', 'taille', 'date', 'cabinet_id'],
     paies: ['id', 'mois', 'statut', 'type', 'libelle', 'client_id', 'totaux', 'cabinet_id'],
 };
 
@@ -31,7 +31,8 @@ async function corpsJson(req) {
 
 function valeur(table, colonne, ligne) {
     const brut = ligne[colonne];
-    if (brut == null || brut === '') return null;
+    if (brut == null) return null;
+    if (brut === '' && ['date', 'date_echeance', 'deleted_at', 'accomplie_le'].includes(colonne)) return null;
     if (colonne === 'modules' || colonne === 'totaux') return typeof brut === 'string' ? brut : JSON.stringify(brut);
     if (colonne === 'date' || colonne === 'date_echeance') return String(brut).slice(0, 10);
     if (colonne === 'deleted_at' || colonne === 'accomplie_le') return String(brut).slice(0, 19).replace('T', ' ');
@@ -64,10 +65,14 @@ async function deposer(req, res) {
             const lignes = Array.isArray(donnees[table]) ? donnees[table] : [];
             for (const ligne of lignes) {
                 const marques = colonnes.map((_, index) => `$${index + 1}`).join(', ');
-                await client.query(
-                    `INSERT INTO ${table} (${colonnes.join(', ')}) VALUES (${marques})`,
-                    colonnes.map((colonne) => valeur(table, colonne, ligne)),
-                );
+                try {
+                    await client.query(
+                        `INSERT INTO ${table} (${colonnes.join(', ')}) VALUES (${marques})`,
+                        colonnes.map((colonne) => valeur(table, colonne, ligne)),
+                    );
+                } catch (erreur) {
+                    throw new Error(`${table}: ${erreur.message}`);
+                }
             }
         }
         await client.query('INSERT INTO copie_chargee (id, fait_le) VALUES ($1, CURRENT_TIMESTAMP)', [1]);

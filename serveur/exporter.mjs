@@ -17,13 +17,13 @@ copie.echeances = (await lire(cabinet, (client) => client.query(
     'SELECT id, intitule, date_echeance, accomplie_le, client_id, cabinet_id FROM echeances ORDER BY id',
 ))).rows;
 copie.ecritures = (await lire(cabinet, (client) => client.query(
-    'SELECT id, journal, deleted_at, client_id, cabinet_id FROM ecritures ORDER BY id',
+    'SELECT id, journal, date, libelle, deleted_at, client_id, cabinet_id FROM ecritures ORDER BY id',
 ))).rows;
 copie.ecriture_lignes = (await lire(cabinet, (client) => client.query(
-    'SELECT id, ecriture_id, debit, credit, cabinet_id FROM ecriture_lignes ORDER BY id',
+    'SELECT id, ecriture_id, compte, debit, credit, cabinet_id FROM ecriture_lignes ORDER BY id',
 ))).rows;
 copie.documents = (await lire(cabinet, (client) => client.query(
-    'SELECT id, nom, categorie, taille, date, cabinet_id FROM documents ORDER BY id',
+    'SELECT id, nom, categorie, chemin, taille, date, cabinet_id FROM documents ORDER BY id',
 ))).rows;
 copie.paies = (await lire(cabinet, (client) => client.query(
     'SELECT id, mois, statut, type, libelle, client_id, totaux, cabinet_id FROM paies ORDER BY id',
