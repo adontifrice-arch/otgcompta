@@ -111,14 +111,23 @@ export function liasse(cabinet) {
     `, [cabinet], ['Exercice', 'Dossier'], (l) => [l.annee, client(l)]);
 }
 
-export function rne(cabinet) {
-    return lireListe(cabinet, `
+export async function rne(cabinet) {
+    const depots = await lireListe(cabinet, `
         SELECT d.exercice, d.statut, c.nom AS client
         FROM depots_rne d LEFT JOIN clients c ON c.id = d.client_id
         WHERE d.cabinet_id = $1
         ORDER BY d.exercice DESC, c.nom
     `, [cabinet], ['Exercice', 'Dossier', 'Statut'], (d) => [
         d.exercice, client(d), d.statut,
+    ]);
+    if (!depots.includes('pas encore')) return depots;
+    return lireListe(cabinet, `
+        SELECT a.titre, a.type, a.date, c.nom AS client
+        FROM actes a LEFT JOIN clients c ON c.id = a.client_id
+        WHERE a.cabinet_id = $1
+        ORDER BY a.date IS NULL, a.date DESC, a.id DESC
+    `, [cabinet], ['Acte', 'Dossier', 'Type', 'Date'], (a) => [
+        a.titre, client(a), a.type, dateFr(a.date),
     ]);
 }
 
