@@ -1,10 +1,15 @@
 {
     "$schema": "https://www.schemastore.org/package.json",
+    "name": "otgcompta",
+    "version": "1.0.0",
     "private": true,
     "type": "module",
+    "main": "serveur/index.js",
     "scripts": {
-        "build": "vite build",
-        "dev": "vite"
+        "build": "node serveur/build.js",
+        "dev": "vite",
+        "start": "node serveur/index.js",
+        "verifier": "node serveur/verifier.js"
     },
     "devDependencies": {
         "@tailwindcss/vite": "^4.0.0",
@@ -15,6 +20,8 @@
         "vite": "^7.0.7"
     },
     "dependencies": {
-        "alpinejs": "^3.17.5"
+        "alpinejs": "^3.17.5",
+        "bcryptjs": "^3.0.3",
+        "pg": "^8.23.1"
     }
 }
