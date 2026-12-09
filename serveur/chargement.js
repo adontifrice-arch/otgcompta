@@ -50,7 +50,8 @@ function valeur(table, colonne, ligne) {
     if (brut == null) return null;
     if (brut === '' && ['date', 'date_echeance', 'deleted_at', 'accomplie_le'].includes(colonne)) return null;
     if (colonne === 'modules' || colonne === 'totaux') return typeof brut === 'string' ? brut : JSON.stringify(brut);
-    if (colonne === 'date' || colonne === 'date_echeance') return String(brut).slice(0, 10);
+    if (typeof brut === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(brut)) return brut.slice(0, 10);
+    if (colonne === 'date' || colonne === 'date_echeance' || /date/.test(colonne)) return String(brut).slice(0, 10);
     if (colonne === 'deleted_at' || colonne === 'accomplie_le') return String(brut).slice(0, 19).replace('T', ' ');
     return brut;
 }
