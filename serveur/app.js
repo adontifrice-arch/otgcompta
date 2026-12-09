@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { lire } from './base.js';
+import { recevoirChargement } from './chargement.js';
 import { pageConnexion, pageInterieure, pageTexte, echap, dt, dateFr, table } from './pages.js';
 
 const MENU = [
@@ -136,6 +137,12 @@ function normaliserModules(valeur) {
     return Array.isArray(valeur) ? valeur : [];
 }
 
+function netPaie(totaux) {
+    if (totaux == null || totaux === '') return null;
+    const objet = typeof totaux === 'string' ? JSON.parse(totaux) : totaux;
+    return objet?.net ?? null;
+}
+
 function roleLibelle(role) {
     if (role === 'chef') return 'Chef comptable';
     if (role === 'collaborateur') return 'Collaborateur';
@@ -162,6 +169,10 @@ export async function traiter(req, res) {
     }
     if (req.method === 'POST' && url.pathname === '/connexion') {
         await connecter(req, res, session);
+        return;
+    }
+    if (req.method === 'POST' && url.pathname === '/chargement') {
+        await recevoirChargement(req, res);
         return;
     }
     if (req.method === 'POST' && url.pathname === '/deconnexion') {
@@ -277,20 +288,20 @@ async function tableau(session, cabinet) {
     return lire(cabinet, async (client) => {
         const comptes = await client.query(`
             SELECT
-                (SELECT count(*) FROM clients) AS clients,
-                (SELECT count(*) FROM echeances WHERE accomplie_le IS NULL) AS ouvertes,
-                (SELECT count(*) FROM echeances WHERE accomplie_le IS NULL AND date_echeance < CURRENT_DATE) AS retard,
-                (SELECT count(*) FROM ecritures WHERE deleted_at IS NULL) AS ecritures,
-                (SELECT count(*) FROM documents) AS documents,
-                (SELECT count(*) FROM paies) AS paies
-        `);
+                (SELECT count(*) FROM clients WHERE cabinet_id = $1) AS clients,
+                (SELECT count(*) FROM echeances WHERE cabinet_id = $2 AND accomplie_le IS NULL) AS ouvertes,
+                (SELECT count(*) FROM echeances WHERE cabinet_id = $3 AND accomplie_le IS NULL AND date_echeance < CURRENT_DATE) AS retard,
+                (SELECT count(*) FROM ecritures WHERE cabinet_id = $4 AND deleted_at IS NULL) AS ecritures,
+                (SELECT count(*) FROM documents WHERE cabinet_id = $5) AS documents,
+                (SELECT count(*) FROM paies WHERE cabinet_id = $6) AS paies
+        `, [cabinet, cabinet, cabinet, cabinet, cabinet, cabinet]);
         const echeances = peut(session, 'echeances')
             ? (await client.query(`
                 SELECT e.intitule, e.date_echeance, c.nom
                 FROM echeances e LEFT JOIN clients c ON c.id = e.client_id
-                WHERE e.accomplie_le IS NULL
+                WHERE e.cabinet_id = $1 AND e.accomplie_le IS NULL
                 ORDER BY e.date_echeance LIMIT 8
-            `)).rows
+            `, [cabinet])).rows
             : [];
         const c = comptes.rows[0];
         const cartes = [['Clients', c.clients], ['Écritures', c.ecritures], ['Échéances ouvertes', c.ouvertes], ['Échéances en retard', c.retard], ['Documents', c.documents], ['Paies', c.paies]];
@@ -303,14 +314,14 @@ async function tableau(session, cabinet) {
 async function listeClients(cabinet, url) {
     const q = (url.searchParams.get('q') || '').trim();
     const page = Math.max(1, Number(url.searchParams.get('page') || 1) || 1);
-    const comme = `%${q.replace(/[\\%_]/g, (s) => `\\${s}`)}%`;
+    const comme = `%${q.replace(/[%_\\]/g, '')}%`;
     return lire(cabinet, async (client) => {
         const filtre = q
-            ? `WHERE nom ILIKE $1 ESCAPE '\\' OR coalesce(matricule_fiscal, '') ILIKE $1 ESCAPE '\\' OR coalesce(gerant_nom, '') ILIKE $1 ESCAPE '\\' OR coalesce(denomination_commerciale, '') ILIKE $1 ESCAPE '\\'`
+            ? 'AND (LOWER(nom) LIKE LOWER($2) OR LOWER(COALESCE(matricule_fiscal, \'\')) LIKE LOWER($3) OR LOWER(COALESCE(gerant_nom, \'\')) LIKE LOWER($4) OR LOWER(COALESCE(denomination_commerciale, \'\')) LIKE LOWER($5))'
             : '';
-        const params = q ? [comme, 20, (page - 1) * 20] : [20, (page - 1) * 20];
-        const limites = q ? 'LIMIT $2 OFFSET $3' : 'LIMIT $1 OFFSET $2';
-        const lignes = await client.query(`SELECT id, nom, forme, matricule_fiscal, mission FROM clients ${filtre} ORDER BY nom ${limites}`, params);
+        const params = q ? [cabinet, comme, comme, comme, comme, 20, (page - 1) * 20] : [cabinet, 20, (page - 1) * 20];
+        const limites = q ? 'LIMIT $6 OFFSET $7' : 'LIMIT $2 OFFSET $3';
+        const lignes = await client.query(`SELECT id, nom, forme, matricule_fiscal, mission FROM clients WHERE cabinet_id = $1 ${filtre} ORDER BY nom ${limites}`, params);
         const recherche = `<form class="recherche" method="GET" action="/clients"><input name="q" value="${echap(q)}" placeholder="Rechercher un client, un matricule fiscal…"></form>`;
         return recherche + table(['Client', 'Forme', 'Matricule', 'Mission'], lignes.rows.map((c) => [
             `<a href="/clients/${Number(c.id)}">${echap(c.nom)}</a>`, c.forme, c.matricule_fiscal, c.mission,
@@ -320,10 +331,10 @@ async function listeClients(cabinet, url) {
 
 async function ficheClient(cabinet, id) {
     return lire(cabinet, async (client) => {
-        const ligne = await client.query('SELECT nom, forme, type_personne, matricule_fiscal, mission FROM clients WHERE id = $1', [id]);
+        const ligne = await client.query('SELECT nom, forme, type_personne, matricule_fiscal, mission FROM clients WHERE cabinet_id = $1 AND id = $2', [cabinet, id]);
         if (!ligne.rows[0]) return null;
         const c = ligne.rows[0];
-        const n = await client.query('SELECT count(*) AS n FROM ecritures WHERE client_id = $1 AND deleted_at IS NULL', [id]);
+        const n = await client.query('SELECT count(*) AS n FROM ecritures WHERE cabinet_id = $1 AND client_id = $2 AND deleted_at IS NULL', [cabinet, id]);
         return `<h2>${echap(c.nom)}</h2><p>${echap(c.forme || '')} · ${echap(c.type_personne || '')}</p><p>Matricule ${echap(c.matricule_fiscal || '—')}</p><p>${echap(c.mission || '')}</p><p>${echap(n.rows[0].n)} écritures.</p>`;
     });
 }
@@ -333,15 +344,16 @@ async function comptabilite(cabinet) {
         const journaux = await client.query(`
             SELECT e.journal, count(DISTINCT e.id) AS pieces, coalesce(sum(l.debit), 0) AS debit, coalesce(sum(l.credit), 0) AS credit
             FROM ecritures e JOIN ecriture_lignes l ON l.ecriture_id = e.id
-            WHERE e.deleted_at IS NULL
+            WHERE e.cabinet_id = $1 AND l.cabinet_id = $2 AND e.deleted_at IS NULL
             GROUP BY e.journal ORDER BY e.journal
-        `);
+        `, [cabinet, cabinet]);
         const totaux = await client.query(`
-            SELECT count(*) AS toutes, count(*) FILTER (WHERE deleted_at IS NULL) AS visibles,
-                   (SELECT coalesce(sum(debit), 0) FROM ecriture_lignes) AS debit,
-                   (SELECT coalesce(sum(credit), 0) FROM ecriture_lignes) AS credit
-            FROM ecritures
-        `);
+            SELECT
+                (SELECT count(*) FROM ecritures WHERE cabinet_id = $1) AS toutes,
+                (SELECT coalesce(sum(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END), 0) FROM ecritures WHERE cabinet_id = $2) AS visibles,
+                (SELECT coalesce(sum(debit), 0) FROM ecriture_lignes WHERE cabinet_id = $3) AS debit,
+                (SELECT coalesce(sum(credit), 0) FROM ecriture_lignes WHERE cabinet_id = $4) AS credit
+        `, [cabinet, cabinet, cabinet, cabinet]);
         const t = totaux.rows[0];
         return `<p>${echap(t.visibles)} pièces visibles, ${echap(t.toutes)} enregistrées. Débit ${echap(dt(t.debit))} · crédit ${echap(dt(t.credit))}.</p>`
             + table(['Journal', 'Pièces', 'Débit', 'Crédit'], journaux.rows.map((j) => [j.journal, j.pieces, dt(j.debit), dt(j.credit)]));
@@ -351,19 +363,20 @@ async function comptabilite(cabinet) {
 async function paie(cabinet) {
     return lire(cabinet, async (client) => {
         const lignes = await client.query(`
-            SELECT p.mois, p.statut, p.type, p.libelle, c.nom, (p.totaux->>'net')::numeric AS net
+            SELECT p.mois, p.statut, p.type, p.libelle, c.nom, p.totaux
             FROM paies p JOIN clients c ON c.id = p.client_id
+            WHERE p.cabinet_id = $1
             ORDER BY p.mois, c.nom, p.id
-        `);
+        `, [cabinet]);
         return table(['Mois', 'Dossier', 'Type', 'Libellé', 'Statut', 'Net'], lignes.rows.map((p) => [
-            p.mois, p.nom, p.type, p.libelle, p.statut, p.net == null ? '—' : dt(p.net),
+            p.mois, p.nom, p.type, p.libelle, p.statut, netPaie(p.totaux) == null ? '—' : dt(netPaie(p.totaux)),
         ]));
     });
 }
 
 async function ged(cabinet) {
     return lire(cabinet, async (client) => {
-        const lignes = await client.query('SELECT nom, categorie, taille, date FROM documents ORDER BY date DESC NULLS LAST, id DESC');
+        const lignes = await client.query('SELECT nom, categorie, taille, date FROM documents WHERE cabinet_id = $1 ORDER BY date IS NULL, date DESC, id DESC', [cabinet]);
         return table(['Document', 'Catégorie', 'Taille', 'Date'], lignes.rows.map((d) => [
             d.nom, d.categorie, `${Number(d.taille).toLocaleString('fr-FR')} o`, dateFr(d.date),
         ]));
