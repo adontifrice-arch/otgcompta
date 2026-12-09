@@ -26,8 +26,8 @@ export function echeances(cabinet) {
     ]);
 }
 
-export function echanges(cabinet) {
-    return lireListe(cabinet, `
+export async function echanges(cabinet) {
+    const detail = await lireListe(cabinet, `
         SELECT d.nom, d.origine, d.date, d.traite_at, c.nom AS client
         FROM documents d LEFT JOIN clients c ON c.id = d.client_id
         WHERE d.cabinet_id = $1 AND (d.origine = 'client' OR d.partage = 1)
@@ -35,6 +35,16 @@ export function echanges(cabinet) {
         LIMIT 80
     `, [cabinet], ['Document', 'Dossier', 'Origine', 'Date', 'Traité le'], (d) => [
         d.nom, client(d), d.origine, dateFr(d.date), d.traite_at ? dateFr(d.traite_at) : '—',
+    ]);
+    if (!detail.includes('pas encore')) return detail;
+    return lireListe(cabinet, `
+        SELECT d.nom, d.categorie, d.date, c.nom AS client
+        FROM documents d LEFT JOIN clients c ON c.id = d.client_id
+        WHERE d.cabinet_id = $1
+        ORDER BY d.id DESC
+        LIMIT 80
+    `, [cabinet], ['Document', 'Dossier', 'Catégorie', 'Date'], (d) => [
+        d.nom, client(d), d.categorie, dateFr(d.date),
     ]);
 }
 
@@ -103,12 +113,12 @@ export function liasse(cabinet) {
 
 export function rne(cabinet) {
     return lireListe(cabinet, `
-        SELECT d.exercice, d.statut, d.date_depot, c.nom AS client
+        SELECT d.exercice, d.statut, c.nom AS client
         FROM depots_rne d LEFT JOIN clients c ON c.id = d.client_id
         WHERE d.cabinet_id = $1
         ORDER BY d.exercice DESC, c.nom
-    `, [cabinet], ['Exercice', 'Dossier', 'Statut', 'Déposé le'], (d) => [
-        d.exercice, client(d), d.statut, dateFr(d.date_depot),
+    `, [cabinet], ['Exercice', 'Dossier', 'Statut'], (d) => [
+        d.exercice, client(d), d.statut,
     ]);
 }
 
