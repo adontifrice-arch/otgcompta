@@ -8,8 +8,24 @@ const TABLES = {
     echeances: ['id', 'intitule', 'date_echeance', 'accomplie_le', 'client_id', 'cabinet_id'],
     ecritures: ['id', 'journal', 'date', 'libelle', 'deleted_at', 'client_id', 'cabinet_id'],
     ecriture_lignes: ['id', 'ecriture_id', 'compte', 'debit', 'credit', 'cabinet_id'],
-    documents: ['id', 'nom', 'categorie', 'chemin', 'taille', 'date', 'cabinet_id'],
+    documents: ['id', 'client_id', 'nom', 'categorie', 'chemin', 'taille', 'date', 'origine', 'partage', 'traite_at', 'cabinet_id'],
     paies: ['id', 'mois', 'statut', 'type', 'libelle', 'client_id', 'totaux', 'cabinet_id'],
+    factures: ['id', 'type', 'numero', 'client_id', 'date', 'echeance', 'tva_taux', 'timbre', 'statut', 'cabinet_id'],
+    facture_lignes: ['id', 'facture_id', 'designation', 'quantite', 'prix_unitaire', 'ordre', 'cabinet_id'],
+    notes_frais: ['id', 'date', 'description', 'montant', 'rembourse', 'client_id', 'cabinet_id'],
+    depenses: ['id', 'date', 'fournisseur', 'ht', 'tva', 'cabinet_id'],
+    rendez_vous: ['id', 'client_id', 'objet', 'date', 'heure', 'statut', 'cabinet_id'],
+    notes_internes: ['id', 'type', 'titre', 'date', 'fait', 'cabinet_id'],
+    immobilisations: ['id', 'client_id', 'nature', 'designation', 'date_mise_service', 'valeur_origine', 'cabinet_id'],
+    liasses: ['id', 'client_id', 'annee', 'cabinet_id'],
+    declarations: ['id', 'client_id', 'type', 'periode', 'statut', 'cabinet_id'],
+    missions_audit: ['id', 'client_id', 'annee', 'type', 'statut', 'cabinet_id'],
+    constats_audit: ['id', 'client_id', 'annee', 'titre', 'gravite', 'statut', 'cabinet_id'],
+    actes: ['id', 'client_id', 'type', 'titre', 'date', 'cabinet_id'],
+    associes: ['id', 'client_id', 'nom', 'parts', 'apport', 'type_personne', 'cabinet_id'],
+    salaries: ['id', 'client_id', 'nom', 'poste', 'salaire_base', 'cabinet_id'],
+    depots_rne: ['id', 'client_id', 'exercice', 'statut', 'cabinet_id'],
+    releves: ['id', 'client_id', 'nom_fichier', 'compte_banque', 'journal', 'cabinet_id'],
 };
 
 function jetonValide(recu) {
@@ -58,17 +74,25 @@ async function deposer(req, res) {
     const bilan = await ecrireMysql(async (client) => {
         await client.query('SET FOREIGN_KEY_CHECKS = 0');
         await creerTables(client);
-        const deja = await client.query('SELECT id FROM copie_chargee WHERE id = $1', [1]);
-        if (deja.rows.length) return { deja: true };
-        for (const table of Object.keys(TABLES)) await client.query(`DELETE FROM ${table}`);
+        await client.query('DELETE FROM copie_chargee');
+        for (const table of Object.keys(TABLES)) {
+            try {
+                await client.query(`DELETE FROM ${table}`);
+            } catch (erreur) {
+                if (!/doesn't exist|n'existe pas/i.test(erreur.message)) throw new Error(`${table}: ${erreur.message}`);
+            }
+        }
         for (const [table, colonnes] of Object.entries(TABLES)) {
             const lignes = Array.isArray(donnees[table]) ? donnees[table] : [];
+            const description = await decrire(client, table);
+            if (!description.length) continue;
             for (const ligne of lignes) {
-                const marques = colonnes.map((_, index) => `$${index + 1}`).join(', ');
+                const choisis = colonnesPour(description, colonnes, ligne);
+                const marques = choisis.map((_, index) => `$${index + 1}`).join(', ');
                 try {
                     await client.query(
-                        `INSERT INTO ${table} (${colonnes.join(', ')}) VALUES (${marques})`,
-                        colonnes.map((colonne) => valeur(table, colonne, ligne)),
+                        `INSERT INTO ${table} (${choisis.map((c) => c.nom).join(', ')}) VALUES (${marques})`,
+                        choisis.map((c) => c.valeur),
                     );
                 } catch (erreur) {
                     throw new Error(`${table}: ${erreur.message}`);
@@ -82,6 +106,46 @@ async function deposer(req, res) {
     });
     res.writeHead(bilan.deja ? 409 : 200, { 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(bilan));
+}
+
+async function decrire(client, table) {
+    const resultat = await client.query(
+        `SELECT COLUMN_NAME AS nom, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS defaut, DATA_TYPE AS type, EXTRA AS extra
+         FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = $1`,
+        [table],
+    );
+    return resultat.rows.map((ligne) => ({
+        nom: ligne.nom || ligne.COLUMN_NAME,
+        nullable: ligne.nullable || ligne.IS_NULLABLE,
+        defaut: ligne.defaut ?? ligne.COLUMN_DEFAULT,
+        type: String(ligne.type || ligne.DATA_TYPE || ''),
+        extra: String(ligne.extra || ligne.EXTRA || ''),
+    }));
+}
+
+function remplissage(type) {
+    const texte = type.toLowerCase();
+    if (/int|decimal|float|double|bit/.test(texte)) return 0;
+    if (texte.includes('json')) return '{}';
+    if (texte.includes('date') || texte.includes('time')) return '2026-01-01';
+    return '';
+}
+
+function colonnesPour(description, voulues, ligne) {
+    const parNom = new Map(description.map((colonne) => [colonne.nom, colonne]));
+    const choisis = [];
+    for (const nom of voulues) {
+        if (!parNom.has(nom)) continue;
+        choisis.push({ nom, valeur: valeur('', nom, ligne) });
+    }
+    for (const colonne of description) {
+        if (choisis.some((c) => c.nom === colonne.nom)) continue;
+        if (colonne.extra.includes('auto_increment')) continue;
+        if (colonne.nullable === 'NO' && (colonne.defaut === null || colonne.defaut === undefined)) {
+            choisis.push({ nom: colonne.nom, valeur: remplissage(colonne.type) });
+        }
+    }
+    return choisis;
 }
 
 async function creerTables(client) {

@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { lire } from './base.js';
 import { recevoirChargement } from './chargement.js';
 import { pageConnexion, pageInterieure, pageTexte, echap, dt, dateFr, table } from './pages.js';
+import * as ecrans from './ecrans.js';
 
 const MENU = [
     ['Pilotage', [
@@ -230,6 +231,24 @@ export async function traiter(req, res) {
         rendu('GED', await ged(cabinet), '/ged');
         return;
     }
+    const pages = {
+        '/echeances': ['Échéances', 'echeances', () => ecrans.echeances(cabinet)],
+        '/echanges': ['Échanges clients', 'echanges', () => ecrans.echanges(cabinet)],
+        '/facturation': ['Facturation', 'facturation', () => ecrans.facturation(cabinet)],
+        '/frais': ['Notes de frais', 'frais', () => ecrans.frais(cabinet)],
+        '/interne': ['Interne', 'interne', () => ecrans.interne(cabinet)],
+        '/immobilisations': ['Immobilisations', 'immobilisations', () => ecrans.immobilisations(cabinet)],
+        '/liasse': ['Liasse fiscale', 'liasse', () => ecrans.liasse(cabinet)],
+        '/rne': ['RNE', 'rne', () => ecrans.rne(cabinet)],
+        '/declarations': ['Déclarations', 'declarations', () => ecrans.declarations(cabinet)],
+        '/audit': ['Audit & CAC', 'audit', () => ecrans.audit(cabinet)],
+    };
+    if (pages[url.pathname]) {
+        const [titre, module, contenu] = pages[url.pathname];
+        if (!peut(session, module)) return rendu('Accès', '<p>Ce module ne fait pas partie de vos droits.</p>', url.pathname, 403);
+        rendu(titre, `${ecrans.noteLecture()}${await contenu()}`, url.pathname);
+        return;
+    }
 
     const connu = MENU.flatMap(([, items]) => items).find(([href]) => href === url.pathname);
     if (connu && !peut(session, connu[2])) {
@@ -356,7 +375,8 @@ async function comptabilite(cabinet) {
         `, [cabinet, cabinet, cabinet, cabinet]);
         const t = totaux.rows[0];
         return `<p>${echap(t.visibles)} pièces visibles, ${echap(t.toutes)} enregistrées. Débit ${echap(dt(t.debit))} · crédit ${echap(dt(t.credit))}.</p>`
-            + table(['Journal', 'Pièces', 'Débit', 'Crédit'], journaux.rows.map((j) => [j.journal, j.pieces, dt(j.debit), dt(j.credit)]));
+            + table(['Journal', 'Pièces', 'Débit', 'Crédit'], journaux.rows.map((j) => [j.journal, j.pieces, dt(j.debit), dt(j.credit)]))
+            + '<h2>Dernières pièces</h2>' + await ecrans.piecesRecentes(cabinet);
     });
 }
 
@@ -368,9 +388,10 @@ async function paie(cabinet) {
             WHERE p.cabinet_id = $1
             ORDER BY p.mois, c.nom, p.id
         `, [cabinet]);
-        return table(['Mois', 'Dossier', 'Type', 'Libellé', 'Statut', 'Net'], lignes.rows.map((p) => [
+        const bulletin = table(['Mois', 'Dossier', 'Type', 'Libellé', 'Statut', 'Net'], lignes.rows.map((p) => [
             p.mois, p.nom, p.type, p.libelle, p.statut, netPaie(p.totaux) == null ? '—' : dt(netPaie(p.totaux)),
         ]));
+        return `${bulletin}<h2>Salariés</h2>${await ecrans.salaires(cabinet)}`;
     });
 }
 
